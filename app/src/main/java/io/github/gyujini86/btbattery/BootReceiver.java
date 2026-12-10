@@ -20,6 +20,7 @@ public class BootReceiver extends BroadcastReceiver {
                 Bt.prefs(context).edit()
                         .putBoolean("conn_" + d.getAddress(), BluetoothDevice.ACTION_ACL_CONNECTED.equals(action))
                         .apply();
+                if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) Bt.onDisconnected(context, d.getAddress());
             }
         }
         MonitorService.start(context);

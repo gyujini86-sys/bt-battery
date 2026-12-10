@@ -51,6 +51,13 @@ final class Updater {
 
     static String levelText(Bt.Dev d) {
         if (d.level < 0) return "확인 안 됨";
-        return d.level + "%" + (d.level <= Bt.LOW ? " 낮음" : "");
+        String st = statusText(d);
+        return d.level + "%" + (st.isEmpty() ? "" : " " + st);
+    }
+
+    static String statusText(Bt.Dev d) {
+        if (d.level < 0) return "";
+        if (d.charging) return "충전 중";
+        return d.level <= Bt.LOW ? "낮음" : "";
     }
 }

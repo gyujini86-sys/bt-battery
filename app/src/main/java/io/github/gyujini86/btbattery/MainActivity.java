@@ -136,7 +136,7 @@ public class MainActivity extends Activity {
             String state = d.connected ? "연결됨" : "연결 안 됨";
             String lv;
             if (d.level < 0) lv = d.connected ? "잔량 확인 안 됨" : "";
-            else if (d.connected) lv = "잔량 " + Updater.levelText(d);
+            else if (d.connected) lv = "잔량 " + Updater.levelText(d) + (d.chargingGuessed ? " (잔량이 올라 추정)" : "");
             else lv = "마지막 잔량 " + d.level + "% (" + fmt.format(new Date(d.ts)) + ")";
             left.addView(text(state + (lv.isEmpty() ? "" : " · " + lv), 14, false));
             row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));

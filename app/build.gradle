@@ -6,8 +6,8 @@ android {
         applicationId 'io.github.gyujini86.btbattery'
         minSdk 31
         targetSdk 35
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '1.1'
     }
     // 배포용 서명 키는 저장소에 포함하지 않습니다.
     // app/keystore.properties (storeFile, storePassword, keyAlias, keyPassword) 가 있으면 그 키로,

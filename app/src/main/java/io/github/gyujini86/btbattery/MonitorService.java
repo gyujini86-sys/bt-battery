@@ -56,6 +56,7 @@ public class MonitorService extends Service {
                 if (d != null) {
                     Bt.prefs(context).edit().putBoolean("conn_" + d.getAddress(),
                             BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)).apply();
+                    if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) Bt.onDisconnected(context, d.getAddress());
                 }
                 Updater.publish(getApplicationContext());
                 handler.postDelayed(() -> Updater.refresh(MonitorService.this, true, null), 5000);
@@ -147,7 +148,7 @@ public class MonitorService extends Service {
         for (Bt.Dev d : vis) {
             if (title.length() > 0) title.append(" · ");
             title.append(Updater.kindLabel(d)).append(' ').append(Updater.levelText(d));
-            if (d.level >= 0 && d.level <= Bt.LOW) low = true;
+            if (d.level >= 0 && d.level <= Bt.LOW && !d.charging) low = true;
         }
         if (vis.isEmpty()) title.append("연결된 키보드·마우스 없음");
         StringBuilder text = new StringBuilder();

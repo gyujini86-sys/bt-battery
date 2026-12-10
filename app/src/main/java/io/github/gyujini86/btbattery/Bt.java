@@ -36,6 +36,9 @@ final class Bt {
 
     private static final UUID BATTERY_SERVICE = UUID.fromString("0000180f-0000-1000-8000-00805f9b34fb");
     private static final UUID BATTERY_LEVEL = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb");
+    private static final UUID BATTERY_LEVEL_STATUS = UUID.fromString("00002bed-0000-1000-8000-00805f9b34fb");
+    private static final UUID BATTERY_POWER_STATE = UUID.fromString("00002a1a-0000-1000-8000-00805f9b34fb");
+    private static final long CHARGE_HOLD = 45 * 60 * 1000L;
     private static final long GATT_MIN_INTERVAL = 10 * 60 * 1000L;
     private static final long GATT_TIMEOUT = 8000L;
 
@@ -48,6 +51,8 @@ final class Bt {
         int level = -1;    // 0~100, 모르면 -1
         long ts;           // 잔량을 확인한 시각
         String src = "";   // system / gatt / broadcast
+        boolean charging;
+        boolean chargingGuessed; // 기기가 직접 알려 준 게 아니라 잔량이 오르는 걸 보고 판단
     }
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -196,10 +201,20 @@ final class Bt {
                 v.level = sys;
                 v.ts = System.currentTimeMillis();
                 v.src = "system";
+                if (v.connected) track(c, v.addr, sys);
             } else if (p.contains("lv_" + v.addr)) {
                 v.level = p.getInt("lv_" + v.addr, -1);
                 v.ts = p.getLong("ts_" + v.addr, 0);
                 v.src = p.getString("src_" + v.addr, "");
+            }
+            if (v.connected && v.level >= 0) {
+                String cap = p.getString("chgcap_" + v.addr, "");
+                if ("yes".equals(cap)) {
+                    v.charging = p.getBoolean("chg_" + v.addr, false);
+                } else {
+                    v.charging = p.getBoolean("hchg_" + v.addr, false);
+                    v.chargingGuessed = v.charging;
+                }
             }
             out.add(v);
         }
@@ -211,8 +226,43 @@ final class Bt {
         return out;
     }
 
+    /**
+     * 잔량이 오르는지 지켜본다. 키보드·마우스 대부분은 충전 여부를 블루투스로 알려 주지 않아서,
+     * 가장 낮았던 값보다 2% 이상 오르면 충전 중으로 본다.
+     */
+    static void track(Context c, String addr, int level) {
+        SharedPreferences p = prefs(c);
+        long now = System.currentTimeMillis();
+        int last = p.getInt("last_" + addr, -1);
+        int base = p.getInt("base_" + addr, -1);
+        boolean chg = p.getBoolean("hchg_" + addr, false);
+        long ts = p.getLong("hts_" + addr, 0);
+        if (last < 0 || base < 0) {
+            base = level;
+            chg = false;
+        } else if (level < last) {
+            base = level;
+            chg = false;
+        } else if (level > last && level >= base + 2) {
+            chg = true;
+            ts = now;
+        } else if (chg && now - ts > CHARGE_HOLD) {
+            chg = false;
+            base = level;
+        }
+        if (level == last && base == p.getInt("base_" + addr, -1) && chg == p.getBoolean("hchg_" + addr, false)) return;
+        p.edit().putInt("last_" + addr, level).putInt("base_" + addr, base)
+                .putBoolean("hchg_" + addr, chg).putLong("hts_" + addr, ts).apply();
+    }
+
+    static void onDisconnected(Context c, String addr) {
+        prefs(c).edit().remove("last_" + addr).remove("base_" + addr).remove("hchg_" + addr)
+                .remove("chg_" + addr).apply();
+    }
+
     static void store(Context c, String addr, int level, String src) {
         if (level < 0 || level > 100) return;
+        track(c, addr, level);
         prefs(c).edit()
                 .putInt("lv_" + addr, level)
                 .putLong("ts_" + addr, System.currentTimeMillis())
@@ -241,12 +291,15 @@ final class Bt {
             SharedPreferences p = prefs(c);
             long now = System.currentTimeMillis();
             for (Dev v : snapshot(c)) {
-                if (!v.connected || !v.shown || "system".equals(v.src)) continue;
+                if (!v.connected || !v.shown) continue;
+                // 시스템이 잔량을 주는 기기라도, 충전 상태를 알려 주는지 확인될 때까지는 직접 읽어 본다
+                if ("system".equals(v.src) && "no".equals(p.getString("chgcap_" + v.addr, ""))) continue;
                 if (!force && now - p.getLong("try_" + v.addr, 0) < GATT_MIN_INTERVAL) continue;
                 try {
                     BluetoothDevice d = a.getRemoteDevice(v.addr);
                     if (d.getType() == BluetoothDevice.DEVICE_TYPE_CLASSIC) {
                         log(v.name + ": 클래식 블루투스라 직접 읽기 불가");
+                        p.edit().putString("chgcap_" + v.addr, "no").apply();
                         continue;
                     }
                     todo.add(d);
@@ -317,44 +370,91 @@ final class Bt {
                 }
             }
 
+            private final List<BluetoothGattCharacteristic> queue = new ArrayList<>();
+            private boolean sawCharge;
+
             @Override
             public void onServicesDiscovered(BluetoothGatt g, int status) {
                 try {
                     BluetoothGattService s = g.getService(BATTERY_SERVICE);
-                    BluetoothGattCharacteristic ch = s == null ? null : s.getCharacteristic(BATTERY_LEVEL);
-                    if (ch == null) {
+                    if (s == null) {
                         log(name + ": 배터리 서비스 없음 (status " + status + ")");
+                        prefs(c).edit().putString("chgcap_" + d.getAddress(), "no").apply();
                         MAIN.post(finish);
-                    } else if (!g.readCharacteristic(ch)) {
-                        log(name + ": 배터리 값 읽기 시작 실패");
-                        MAIN.post(finish);
+                        return;
                     }
+                    for (UUID u : new UUID[]{BATTERY_LEVEL, BATTERY_LEVEL_STATUS, BATTERY_POWER_STATE}) {
+                        BluetoothGattCharacteristic ch = s.getCharacteristic(u);
+                        if (ch != null && (ch.getProperties() & BluetoothGattCharacteristic.PROPERTY_READ) != 0) queue.add(ch);
+                    }
+                    readNextChar(g);
                 } catch (Throwable t) {
                     log(name + ": " + t);
                     MAIN.post(finish);
                 }
             }
 
+            private void readNextChar(BluetoothGatt g) {
+                while (!queue.isEmpty()) {
+                    BluetoothGattCharacteristic ch = queue.remove(0);
+                    try {
+                        if (g.readCharacteristic(ch)) return;
+                    } catch (Throwable t) {
+                        log(name + ": " + t);
+                    }
+                }
+                prefs(c).edit().putString("chgcap_" + d.getAddress(), sawCharge ? "yes" : "no").apply();
+                if (!sawCharge) log(name + ": 충전 상태를 알려 주지 않는 기기 (잔량 변화로 판단)");
+                MAIN.post(finish);
+            }
+
             @Override
             public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic ch, byte[] value, int status) {
-                got(value, status);
+                got(g, ch, value, status);
             }
 
             @Override
             @SuppressWarnings("deprecation")
             public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic ch, int status) {
-                got(ch.getValue(), status);
+                got(g, ch, ch.getValue(), status);
             }
 
-            private void got(byte[] value, int status) {
-                if (status == BluetoothGatt.GATT_SUCCESS && value != null && value.length > 0) {
-                    int lv = value[0] & 0xFF;
-                    log(name + ": 직접 읽기 " + lv + "%");
-                    store(c, d.getAddress(), lv, "gatt");
-                } else {
-                    log(name + ": 배터리 값 읽기 실패 (status " + status + ")");
+            private void got(BluetoothGatt g, BluetoothGattCharacteristic ch, byte[] value, int status) {
+                UUID u = ch.getUuid();
+                boolean ok = status == BluetoothGatt.GATT_SUCCESS && value != null && value.length > 0;
+                if (BATTERY_LEVEL.equals(u)) {
+                    if (ok) {
+                        int lv = value[0] & 0xFF;
+                        log(name + ": 직접 읽기 " + lv + "%");
+                        store(c, d.getAddress(), lv, "gatt");
+                    } else {
+                        log(name + ": 배터리 값 읽기 실패 (status " + status + ")");
+                    }
+                } else if (BATTERY_LEVEL_STATUS.equals(u)) {
+                    if (ok && value.length >= 3) {
+                        int state = ((value[1] & 0xFF) | ((value[2] & 0xFF) << 8)) >> 5 & 0x3;
+                        if (state != 0) {
+                            sawCharge = true;
+                            prefs(c).edit().putBoolean("chg_" + d.getAddress(), state == 1).apply();
+                            log(name + ": 충전 상태 " + (state == 1 ? "충전 중" : "충전 아님"));
+                        }
+                    }
+                } else if (BATTERY_POWER_STATE.equals(u)) {
+                    if (ok && !sawCharge) {
+                        int state = (value[0] & 0xFF) >> 4 & 0x3;
+                        if (state >= 2) {
+                            sawCharge = true;
+                            prefs(c).edit().putBoolean("chg_" + d.getAddress(), state == 3).apply();
+                            log(name + ": 충전 상태 " + (state == 3 ? "충전 중" : "충전 아님"));
+                        }
+                    }
                 }
-                MAIN.post(finish);
+                try {
+                    readNextChar(g);
+                } catch (Throwable t) {
+                    log(name + ": " + t);
+                    MAIN.post(finish);
+                }
             }
         };
         try {
@@ -400,6 +500,7 @@ final class Bt {
                             .append(" | getBatteryLevel ").append(sysLevel(d))
                             .append(" | 저장값 ").append(prefs(c).getInt("lv_" + d.getAddress(), -1))
                             .append(' ').append(prefs(c).getString("src_" + d.getAddress(), ""))
+                            .append(" | 충전정보 ").append(prefs(c).getString("chgcap_" + d.getAddress(), "미확인"))
                             .append('\n');
                 }
             } catch (Throwable t) {
