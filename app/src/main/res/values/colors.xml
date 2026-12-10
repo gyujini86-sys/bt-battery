@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 적녹 구분에 기대지 않도록 파랑/주황만 쓰고, 상태는 항상 글자로도 표시 -->
+    <color name="card">#1B1E25</color>
+    <color name="text">#FFFFFF</color>
+    <color name="sub">#9AA3B2</color>
+    <color name="ok">#4DA3FF</color>
+    <color name="low">#FF9F1A</color>
+    <color name="track">#353A45</color>
+</resources>

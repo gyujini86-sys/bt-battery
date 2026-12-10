@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">블루투스 배터리</string>
+    <string name="widget_desc">연결된 키보드·마우스의 배터리 잔량</string>
+</resources>

@@ -1,0 +1,36 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'io.github.gyujini86.btbattery'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'io.github.gyujini86.btbattery'
+        minSdk 31
+        targetSdk 35
+        versionCode 1
+        versionName '1.0'
+    }
+    // 배포용 서명 키는 저장소에 포함하지 않습니다.
+    // app/keystore.properties (storeFile, storePassword, keyAlias, keyPassword) 가 있으면 그 키로,
+    // 없으면 디버그 키로 서명합니다.
+    def ksProps = new Properties()
+    def ksFile = file('keystore.properties')
+    if (ksFile.exists()) ksFile.withInputStream { ksProps.load(it) }
+    signingConfigs {
+        if (ksFile.exists()) {
+            release {
+                storeFile file(ksProps['storeFile'])
+                storePassword ksProps['storePassword']
+                keyAlias ksProps['keyAlias']
+                keyPassword ksProps['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig ksFile.exists() ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    lint { checkReleaseBuilds false; abortOnError false }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
